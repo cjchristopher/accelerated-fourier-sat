@@ -18,6 +18,9 @@ original XOR clauses and shares no code with the reduction.
 
 It runs the production path -- `seq_eval_verify`, whose aux output *is* the projected
 `x_eval` the optimiser actually sees -- so the checks cannot drift from what the solver does.
+It also checks that the projector's grouped row layout (rows bucketed by support size) gives the
+same values and gradients as the single padded block it replaced, up to rounding: XLA may
+associate a row's product differently at a different width.
 
 Checks, by prefix mode:
 
@@ -30,14 +33,21 @@ Checks, by prefix mode:
     units+free      units plus randomly fixed RREF-free variables. Must hold: a fixed free
                     variable already enters the projector's row parity, so dependents are
                     derived consistently with it.
-    units+dep       units plus randomly fixed RREF-dependent variables. KNOWN BROKEN before
-                    plan step E7: the RREF was built without the cube, so a fixed dependent
-                    keeps its prefix value and its row is no longer guaranteed.
+    units+dep       units plus randomly fixed RREF-dependent variables. KNOWN BROKEN without
+                    the per-prefix fold: the RREF was built without the cube, so a fixed
+                    dependent keeps its prefix value and its row is no longer guaranteed.
     units+cube      units plus a random cube over arbitrary variables, i.e. what the Dagster
                     worker receives.
 
+The last two are KNOWN-BROKEN for the built-in (unfolded) RREF by design. The per-prefix fold
+(xor_rref.fold_prefix, as the Dagster worker uses it) fixes them, and is checked as
+"<mode> folded" (required, several cubes each): the folded rows go to the projector as an
+argument, the dependents the fold determines join the prefix, and the projected points must
+satisfy every XOR clause. A cube the fold refutes must be inconsistent according to an
+independent check: propagation and elimination from scratch with the cube as unit literals.
+
 Exit status is non-zero if a required check fails. KNOWN-BROKEN checks are reported but
-not fatal unless --strict is given; once E7 lands, run with --strict and they must pass.
+not fatal unless --strict is given.
 """
 # ruff: disable[E402]
 from __future__ import annotations
@@ -58,13 +68,21 @@ from numpy.typing import NDArray
 
 from boolean_whf import clause_type_ids
 from sat_loader import PBSATFormula
-from solvers.optimisers import build_eval_verify, seq_eval_verify
-from xor_rref import XorRREFMetadata, preprocess_xor_system, unit_bits_from_literals
+from solvers.optimisers import _make_xor_projector, build_eval_verify, seq_eval_verify
+from xor_rref import (
+    XorRREFMetadata,
+    fold_prefix,
+    make_fold_layout,
+    pack_rows,
+    preprocess_xor_system,
+    rref_rows,
+    unit_bits_from_literals,
+)
 
 # ruff: enable[E402]
 
 REQUIRED = "required"
-KNOWN_BROKEN = "known-broken-until-E7"
+KNOWN_BROKEN = "known-broken-unfolded"
 
 
 def xor_rows_from_clause_sets(xor_clause_sets) -> list[list[int]]:
@@ -305,6 +323,27 @@ def main() -> int:
         print(f"    - {problem}")
     failures += len(meta_problems)
 
+    # Grouped projector layout vs the single padded block: same values bit for bit, same gradients.
+    rng = np.random.default_rng(args.seed)
+    xs = jnp.asarray(rng.uniform(-1.0, 1.0, size=(4, n_var)))
+    cot = jnp.asarray(rng.standard_normal((4, n_var)))
+    layouts = {}
+    for layout in ("padded", "bucketed"):
+        os.environ["AFSAT_XOR_PROJECTOR"] = layout
+        project = _make_xor_projector(meta)
+        os.environ.pop("AFSAT_XOR_PROJECTOR")
+        value = jax.jit(jax.vmap(project))(xs)
+        grad = jax.jit(jax.vmap(jax.grad(lambda z, c, project=project: jnp.sum(project(z) * c))))(xs, cot)
+        layouts[layout] = (np.asarray(value), np.asarray(grad))
+    eps = float(jnp.finfo(xs.dtype).eps)
+    (v0, g0), (v1, g1) = layouts["padded"], layouts["bucketed"]
+    value_ulps = float(np.max(np.abs(v1 - v0))) / eps  # projected values lie in [-1, 1]
+    grad_ulps = float(np.max(np.abs(g1 - g0))) / (eps * max(float(np.max(np.abs(g0))), 1.0))
+    layout_ok = value_ulps <= 64 and grad_ulps <= 64
+    print(f"\nprojector layout (bucketed vs padded, {xs.dtype}): max value diff {value_ulps:.1f} eps, "
+          f"max grad diff {grad_ulps:.1f} eps (relative to max |grad|)  {'PASS' if layout_ok else 'FAIL'}")
+    failures += not layout_ok
+
     eval_fns, verify_fns = build_eval_verify(objs, False)
     seq_evals, seq_verifies = seq_eval_verify(eval_fns, verify_fns, xor_rref_meta=meta)
     weights = tuple(jnp.ones((obj.clauses.lits.shape[0],), dtype=float) for obj in objs)
@@ -374,6 +413,57 @@ def main() -> int:
             f"{mode:<16} {n_fixed:>7} {n_fixed_dep:>7} {worst_rows:>10} {worst:>8} / {mean:>9.1f}  "
             f"{'agrees' if verifier_agrees else 'DIFFERS':>9}  {result}"
         )
+
+    # Per-prefix fold, as the Dagster worker applies it: several cubes per mode.
+    fold_base = rref_rows(meta)
+    layout = make_fold_layout(fold_base, n_var)
+    folded_evals, _ = seq_eval_verify(eval_fns, verify_fns, xor_rref_meta=meta, folded_xor=True)
+    folded_evals = jax.jit(folded_evals)
+    print(f"\nfold layout: widths {layout.widths}, capacities {layout.capacities}")
+    print(f"{'prefix mode':<20} {'cubes':>6} {'refuted':>8} {'overflow':>9} {'forced (max)':>13} "
+          f"{'clauses (max)':>14}  result")
+    print("-" * 88)
+    for mode in ("units+free", "units+dep", "units+cube"):
+        rng = np.random.default_rng(args.seed + 1)
+        n_cubes = refuted = overflow = 0
+        forced_max = worst = 0
+        ok = True
+        for _ in range(8):
+            try:
+                prefix = build_prefix(mode, formula, meta, n_var, rng, args.cube)
+            except Exception:  # a cube contradicting the unit literals: rejected before any fold
+                continue
+            if prefix is None:
+                break
+            n_cubes += 1
+            folded = fold_prefix(fold_base, prefix)
+            if folded is None:
+                refuted += 1
+                fixed_bits = {int(v): int(prefix[v] < 0) for v in np.flatnonzero(prefix)}
+                if not preprocess_xor_system(formula.xor_clause_sets, fixed_bits).unsat:
+                    ok = False  # the fold refuted a cube that is consistent
+                continue
+            pinned = prefix.copy()
+            for var, bit in folded.forced.items():
+                pinned[var] = -1 if bit else 1
+            forced_max = max(forced_max, len(folded.forced))
+            packed = pack_rows(layout, folded.rows)
+            if packed is None:
+                overflow += 1
+                continue
+            fixed_np = pinned != 0
+            for _ in range(args.trials):
+                x = rng.uniform(-1.0, 1.0, size=n_var).astype(np.float32)
+                x = np.where(fixed_np, pinned.astype(np.float32), x)
+                _, (x_eval, _) = folded_evals(jnp.asarray(x), jnp.asarray(fixed_np), weights, xor_rows=packed)
+                worst = max(worst, int(oracle_unsat_rows(np.asarray(x_eval), rows).sum()))
+        if n_cubes == 0:
+            print(f"{mode + ' folded':<20} {'-':>6}  SKIP (not applicable)")
+            continue
+        ok = ok and worst == 0
+        failures += not ok
+        print(f"{mode + ' folded':<20} {n_cubes:>6} {refuted:>8} {overflow:>9} {forced_max:>13} {worst:>14}  "
+              f"{'PASS' if ok else 'FAIL'}")
 
     print()
     if failures:
