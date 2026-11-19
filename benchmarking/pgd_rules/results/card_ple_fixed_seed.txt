@@ -1,0 +1,40 @@
+
+== card: timeout 180 s, PAR-2 counts an unsolved run at 360 s
+rule         inst reps  solved any/all PAR-2 best PAR-2 mean wall best wall mean  s/batch  vs fista +/-
+fista         500    5     500/500           0.09       0.10      4.35      4.45    0.048              
+fista_proj    500    5     500/500           0.05       0.05      4.34      4.47    0.028     491/9    
+spg           500    5     500/500           0.09       0.10      4.34      4.43    0.027     372/126  
+fista_nmbb    500    5     500/500           0.06       0.06      4.39      4.59    0.029     480/18   
+fista_spg     500    5     500/500           0.15       0.15      4.48      4.56    0.044     203/292  
+r7 AFSAT      500    5     500/500           0.18       0.19      4.40      4.50    0.108       3/497  
+r7 FFSAT      500    5     500/500           0.51       0.53      5.90      6.05    0.223       0/499  
+
+   PAR-2 (mean over repetitions) by instance size
+rule             n=50    n=100    n=150    n=200    n=250
+fista            0.02     0.02     0.05     0.13     0.26
+fista_proj       0.01     0.02     0.03     0.07     0.13
+spg              0.01     0.02     0.03     0.13     0.30
+fista_nmbb       0.01     0.02     0.03     0.09     0.15
+fista_spg        0.01     0.03     0.05     0.22     0.46
+r7 AFSAT         0.04     0.06     0.11     0.34     0.39
+r7 FFSAT         0.06     0.10     0.25     0.62     1.61
+
+== ple: timeout 180 s, PAR-2 counts an unsolved run at 360 s
+rule         inst reps  solved any/all PAR-2 best PAR-2 mean wall best wall mean  s/batch  vs fista +/-
+fista         500    1     500/500           4.26       4.26      9.93      9.93    0.209              
+fista_proj    500    1     500/500           5.31       5.31     11.00     11.00    0.179     239/245  
+spg           500    1     500/500           5.89       5.89     11.54     11.54    0.100     381/116  
+fista_nmbb    500    1     496/496          11.49      11.49     20.09     20.09    0.211     208/261  
+fista_spg     500    1     500/500           5.55       5.55     11.27     11.27    0.201     286/199  
+r7 AFSAT      500    5     500/500           4.44       4.45      9.86      9.98    0.209      58/276  
+r7 FFSAT      500    5     498/497           9.26       9.60     15.09     15.95    0.386      64/436  
+
+   PAR-2 (mean over repetitions) by instance size
+rule             n=20     n=30     n=40     n=50     n=60
+fista            0.05     0.11     0.23     1.19    19.71
+fista_proj       0.07     0.11     0.20     1.63    24.53
+spg              0.04     0.06     0.13     1.08    28.16
+fista_nmbb       0.04     0.12     0.25     2.22    54.84
+fista_spg        0.05     0.11     0.24     1.48    25.87
+r7 AFSAT         0.09     0.14     0.22     1.15    20.63
+r7 FFSAT         0.15     0.23     0.42     2.38    44.83
