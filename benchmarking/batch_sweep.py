@@ -1,11 +1,12 @@
 """Batch-size throughput sweep with no convergence stragglers.
 
 (a) bare objective + gradient, vmapped: no loops at all.
-(b) 100 PGD iterations as a fixed-length scan (no early exit; line search still loops).
+(b) 100 PGD (or OPT=lbfgsb: L-BFGS-B) iterations as a fixed-length scan (no early exit; line search still loops).
 Production config: r20 hb10, propagation + RREF + XOR eval dropped, fp64.
 
-Usage: STEP=0|0.05 PYTHONPATH=. python claude_scratch/batch_sweep.py <cnf> <B,B,...> <max B for (b)>
+Usage: STEP=0|0.05 PYTHONPATH=. python benchmarking/batch_sweep.py <cnf> <B,B,...> <max B for (b)>
 STEP=0 is jaxopt's backtracking line search (production); STEP>0 a fixed step (timing only).
+OPT=lbfgsb swaps (b) to 100 L-BFGS-B iterations (zoom line search when STEP=0).
 
 Results, RTX 2000 Ada laptop (32 MB L2, 24 SMs), r20 hb10, 2026-09-25, with the 2 s warm-up --
 us per point per PGD iteration:
@@ -25,7 +26,7 @@ import logging, sys, time, numpy as np
 logging.basicConfig(level=logging.ERROR)
 import afsat  # repo jax config (x64, precision)
 import jax, jax.numpy as jnp
-from jaxopt import ProjectedGradient
+from jaxopt import LBFGSB, ProjectedGradient
 from jaxopt.projection import projection_box as box
 from afsat import prepare_problem
 from utils import AFSATConfig
@@ -39,19 +40,26 @@ prepared, prefixes, _, _ = prepare_problem(path, cfg, prefix_file="")
 objs, meta = prepared.objectives, prepared.xor_rref_meta
 weights = tuple(jnp.ones((o.clauses.lits.shape[0],)) for o in objs)
 ev, vf = O.build_eval_verify(objs, False)
-ev, _ = O.drop_projected_xor_evaluators(objs, ev)
+if meta is not None:  # as afsat.py: only the projector may own the XOR clauses
+    ev, _ = O.drop_projected_xor_evaluators(objs, ev)
 se, sv = O.seq_eval_verify(ev, vf, xor_rref_meta=meta)
 vg = jax.value_and_grad(se, has_aux=True)
 import os
 STEP = float(os.environ.get("STEP", "0"))
-pgd = ProjectedGradient(fun=se, projection=box, has_aux=True, tol=0.0, maxiter=100, acceleration=True, stepsize=STEP)
+OPT = os.environ.get("OPT", "pgd")  # pgd | lbfgsb
+if OPT == "lbfgsb":
+    opt = LBFGSB(fun=se, has_aux=True, tol=0.0, maxiter=100, stepsize=STEP)
+    kw = lambda x: dict(bounds=(-jnp.ones_like(x), jnp.ones_like(x)))
+else:
+    opt = ProjectedGradient(fun=se, projection=box, has_aux=True, tol=0.0, maxiter=100, acceleration=True, stepsize=STEP)
+    kw = lambda x: dict(hyperparams_proj=(-1, 1))
 ITERS = 100
 
 def run_pgd(x, fv):
-    st = pgd.init_state(x, fixed_vars=fv, weights=weights, hyperparams_proj=(-1, 1))
+    st = opt.init_state(x, fixed_vars=fv, weights=weights, **kw(x))
     def body(c, _):
         x, st = c
-        x, st = pgd.update(x, st, fixed_vars=fv, weights=weights, hyperparams_proj=(-1, 1))
+        x, st = opt.update(x, st, fixed_vars=fv, weights=weights, **kw(x))
         return (x, st), None
     (x, st), _ = jax.lax.scan(body, (x, st), None, length=ITERS)
     return x
@@ -72,11 +80,14 @@ def timeit(f, *args, reps):
     jax.block_until_ready(out)
     return (time.perf_counter() - t) / reps
 
-print(f"{'B':>5} {'temp MB':>8} | {'(a) us/pt/eval':>15} {'pts*eval/s':>11} | {'(b) us/pt/iter':>15} {'pts*iter/s':>11}", flush=True)
+print(f"{'B':>5} {'temp MB':>8} | {'(a) us/pt/eval':>15} {'pts*eval/s':>11} | {'(b) MB':>8} {'(b) us/pt/iter':>15} {'pts*iter/s':>11}", flush=True)
 for B in batches:
-    x0, fixed = sample_assignments(jax.random.PRNGKey(B), B, prepared.n_var, "bias", jnp.asarray(prefixes))
+    x0, fixed = sample_assignments(jax.random.PRNGKey(B), B, prepared.n_var, "bias", None if prefixes is None else jnp.asarray(prefixes))
     mem = f_a.lower(x0, fixed).compile().memory_analysis()
     temp = (mem.temp_size_in_bytes + mem.argument_size_in_bytes + mem.output_size_in_bytes) / 1e6 if mem else float("nan")
     ta = timeit(f_a, x0, fixed, reps=max(3, 200 // B))
-    tb = timeit(f_b, x0, fixed, reps=max(2, 16 // B)) if B <= int(sys.argv[3]) else float("nan")
-    print(f"{B:5d} {temp:8.1f} | {ta / B * 1e6:15.1f} {B / ta:11.0f} | {tb / B / ITERS * 1e6:15.1f} {B * ITERS / tb:11.0f}", flush=True)
+    run_b = B <= int(sys.argv[3])
+    mem_b = f_b.lower(x0, fixed).compile().memory_analysis() if run_b else None
+    temp_b = (mem_b.temp_size_in_bytes + mem_b.argument_size_in_bytes + mem_b.output_size_in_bytes) / 1e6 if mem_b else float("nan")
+    tb = timeit(f_b, x0, fixed, reps=max(2, 16 // B)) if run_b else float("nan")
+    print(f"{B:5d} {temp:8.1f} | {ta / B * 1e6:15.1f} {B / ta:11.0f} | {temp_b:8.1f} {tb / B / ITERS * 1e6:15.1f} {B * ITERS / tb:11.0f}", flush=True)
