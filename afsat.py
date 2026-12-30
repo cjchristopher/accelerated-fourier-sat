@@ -182,7 +182,7 @@ def get_mesh(devices: list) -> tuple[Mesh, NamedSharding, NamedSharding]:
 
 
 # Batch sizing. Throughput is set by giving the GPU enough work, not by fitting a cache: on a V100
-# and an RTX 2000 Ada (SHA-1 r20/r80, scripts/batch_sweep.py) per-point cost kept falling well
+# and an RTX 2000 Ada (SHA-1 r20/r80, benchmarking/batch_sweep.py) per-point cost kept falling well
 # past L2. Small problems need many points to fill the GPU, so they are sized by a share of device
 # memory -- the 0.1-1% band where the AFSAT paper measured peak throughput. Large problems fill it
 # with few points, and bigger batches then mostly pay for the vmapped line search waiting on the

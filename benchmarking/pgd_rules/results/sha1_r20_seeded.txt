@@ -1,0 +1,29 @@
+16 instances, rules fista, spg, fista_spg; 240 runs, 0 solved. X-BEST (fewest unsatisfied clauses), mean (minimum) over repetitions:
+
+instance            fista            spg      fista_spg
+hb10         463.2 ( 459)   442.6 ( 438)   435.0 ( 430)
+hb20         466.2 ( 463)   449.2 ( 432)   438.0 ( 429)
+hb30         462.2 ( 447)   448.0 ( 440)   441.8 ( 438)
+hb40         465.8 ( 454)   452.2 ( 447)   442.4 ( 435)
+hb50         466.8 ( 456)   451.2 ( 442)   448.2 ( 442)
+hb60         472.6 ( 456)   454.6 ( 446)   447.8 ( 442)
+hb70         473.8 ( 467)   458.8 ( 453)   450.0 ( 434)
+hb80         483.8 ( 478)   446.0 ( 425)   445.0 ( 440)
+hb90         482.4 ( 475)   460.0 ( 449)   450.2 ( 445)
+hb100        482.8 ( 477)   470.2 ( 464)   455.2 ( 453)
+hb110        481.4 ( 474)   467.6 ( 466)   458.0 ( 455)
+hb120        487.0 ( 481)   469.4 ( 464)   457.4 ( 442)
+hb130        489.8 ( 486)   469.6 ( 459)   459.0 ( 449)
+hb140        478.8 ( 471)   462.4 ( 453)   448.4 ( 429)
+hb150        480.8 ( 476)   453.2 ( 443)   444.4 ( 437)
+hb160        449.8 ( 438)   428.0 ( 424)   411.6 ( 406)
+
+Paired differences in the per-instance mean (bootstrap 95% CI over instances, 10000 resamples):
+  spg - fista: -19.0 (-4.0%), CI -22.4 to -16.3; spg better on 16/16
+  fista_spg - fista: -28.4 (-6.0%), CI -31.3 to -25.7; fista_spg better on 16/16
+  fista_spg - spg: -9.4 (-2.1%), CI -11.3 to -7.5; fista_spg better on 16/16
+
+Median batches per run:
+  fista: 2009
+  spg: 5613
+  fista_spg: 4854

@@ -19,7 +19,7 @@ the (default) folded form. "esp_full" runs the original kernel unchanged.
 OR and NAE objectives skip the transform in every mode except "esp_full": their expansions
 collapse to products (closed_form_eval), exactly and stably at any length. AFSAT_FE_CLOSED=0
 turns that off. XOR objectives are always a product (optimisers.evaluate_xor).
-Correctness check: scripts/check_fe_spectrum.py.
+Correctness check: testing/check_fe_spectrum.py.
 
 The constants reuse AFSAT's own roots of unity (exact rational angles, exact conjugate symmetry); the
 spectrum row is summed with indices reduced mod n+1 and divided once. Derivation and measurements:

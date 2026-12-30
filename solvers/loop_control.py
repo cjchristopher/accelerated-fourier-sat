@@ -5,7 +5,7 @@ jaxopt applies one `unroll` flag to both the iteration loop and the line search 
 loop (lax.while_loop) runs until the batch's slowest point is done and pays a batch-wide condition check on every
 trip; an unrolled loop (a fixed-length lax.scan) skips the checks but always runs to its limit. The subclasses
 below give the line search its own flag (`ls_unroll`); their iterates are the same as stock jaxopt's
-(scripts/check_loop_control.py).
+(testing/check_loop_control.py).
 
 The strategy is static, from V100 measurements (16-2048 points per device, SHA-1 r20-r50, random 3-SAT, sudoku,
 Ramsey, cardinality; throughput relative to everything rolled):
